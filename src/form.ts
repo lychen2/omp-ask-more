@@ -132,6 +132,9 @@ function questionHtml(question: AskQuestion, evidence: readonly ResolvedEvidence
 	}
 	if (demos.brief !== undefined) blocks.push(demoHtml(demos.brief, tr("Demo", "演示")));
 	for (const [index, option] of question.options.entries()) {
+		if (option.preview !== undefined) {
+			blocks.push(`<p><strong>${escapeHtml(`${option.label}: ${tr("preview", "预览")}`)}</strong></p>${markdownHtml(option.preview)}`);
+		}
 		const demo = demos.options[index];
 		if (demo !== undefined) blocks.push(demoHtml(demo, `${option.label}: ${tr("demo", "演示")}`));
 	}

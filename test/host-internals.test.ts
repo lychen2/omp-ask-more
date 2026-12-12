@@ -20,6 +20,7 @@ import * as htmlFormData from "@oh-my-pi/pi-coding-agent/tools/html-form/data";
 import * as htmlFormParse from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
 import * as toolErrors from "@oh-my-pi/pi-coding-agent/tools/tool-errors";
 import * as piTui from "@oh-my-pi/pi-tui";
+import * as tuiDriverSession from "@oh-my-pi/pi-tui/driver/session";
 import * as textWidth from "@oh-my-pi/pi-tui/text/width";
 import * as piUtils from "@oh-my-pi/pi-utils";
 import * as mermaidAscii from "@oh-my-pi/pi-utils/mermaid-ascii";
@@ -84,7 +85,14 @@ describe("host modules and singletons the plugin reaches past the extension API"
 				formatModelStringWithRouting: "function",
 				resolveAgentModelSelection: "function",
 			}),
-			...gaps("pi-utils", piUtils, { Snowflake: "object", isRecord: "function", parseImageMetadata: "function", sanitizeText: "function" }),
+			...gaps("pi-utils", piUtils, {
+				Snowflake: "object",
+				isRecord: "function",
+				parseImageMetadata: "function",
+				ptree: "object",
+				sanitizeText: "function",
+			}),
+			...gaps("pi-utils.ptree", piUtils.ptree, { exec: "function" }),
 			...gaps("Snowflake", piUtils.Snowflake, { next: "function" }),
 		]).toEqual([]);
 	});
@@ -96,6 +104,7 @@ describe("host modules and singletons the plugin reaches past the extension API"
 			...gaps("pi-coding-agent/tools/html-form/parse", htmlFormParse, { parseHtmlForm: "function", spansText: "function" }),
 			...gaps("pi-coding-agent/session/transcript/messages", transcriptMessages, { SKILL_PROMPT_MESSAGE_TYPE: "string" }),
 			...gaps("pi-tui", piTui, { jsx: "function", nativeRendering: "function" }),
+			...gaps("pi-tui/driver/session", tuiDriverSession, { notifyTerminal: "function" }),
 			...gaps("pi-tui/text/width", textWidth, { replaceTabs: "function" }),
 			...gaps("pi-utils/mermaid-ascii", mermaidAscii, { renderMermaidAsciiSafe: "function" }),
 		]).toEqual([]);

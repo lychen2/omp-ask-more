@@ -2,6 +2,7 @@ import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import type { AskToolDetails } from "@oh-my-pi/pi-coding-agent";
 import { OTHER_LABEL } from "@oh-my-pi/pi-coding-agent/tools/html-form/data";
 import { parseHtmlForm, spansText } from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
+import type { Answer } from "./rpc-ask.ts";
 import type { AskQuestion } from "./schema.ts";
 
 const NO_ANSWER = "(no answer)";
@@ -60,6 +61,33 @@ export function answeredResult(
 	const text = [`User answers:`, ...lines, ...(notes.length > 0 ? ["Option notes:", ...notes] : [])].join("\n");
 	const [, ...rest] = result.content;
 	return { ...result, content: [{ type: "text", text }, ...rest], details };
+}
+
+export function rpcResult(questions: readonly AskQuestion[], picks: readonly Answer[], status: "answered" | "timeout" | "cancelled") {
+	const results = questions.map((question, index) => {
+		const pick = picks[index];
+		const picked = pick?.kind === "option" ? question.options[pick.index]?.label : undefined;
+		return {
+			id: question.id,
+			question: question.question,
+			options: question.options.map((option) => option.label),
+			multi: false,
+			selectedOptions: picked === undefined ? [] : [picked],
+			...(pick?.kind === "custom" ? { customInput: pick.text } : {}),
+		};
+	});
+	const answers = results.map(({ id, question, selectedOptions, customInput }) => ({
+		name: id,
+		question,
+		answer: customInput === undefined ? (selectedOptions[0] ?? "") : `${OTHER_PREFIX}${customInput}`,
+	}));
+	const blank = status === "timeout" ? TIMED_OUT : status === "cancelled" ? "(cancelled)" : NO_ANSWER;
+	const text = ["User answers:", ...answers.map(({ name, answer }) => answerLine(name, answer, blank))].join("\n");
+	return {
+		content: [{ type: "text", text }],
+		// The native renderer reads answers. The ask-v1 bridge reads results.
+		details: { answers, results, ...(status === "timeout" ? { timedOut: true } : {}) },
+	} satisfies AgentToolResult<AskToolDetails & { results: typeof results }>;
 }
 
 export function rejectedResult(problems: readonly string[]): AgentToolResult<AskToolDetails> {

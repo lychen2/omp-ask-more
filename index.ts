@@ -16,16 +16,20 @@ import { AfkHumanRequired, type Discussion, proxyAsk } from "./src/afk-proxy.ts"
 import { type AwayPolicy, type Route, routeOf } from "./src/afk-route.ts";
 import { solveAsk, solverLabel } from "./src/afk-solver.ts";
 import { subagentAnswer } from "./src/afk-subagent.ts";
+import { resolveEvidence } from "./src/brief.ts";
 import { DESCRIPTION, docTopics, registerAskTopics } from "./src/description.ts";
 import { errorText } from "./src/errors.ts";
 import { compileForm } from "./src/form.ts";
+import { sendNotice } from "./src/notify.ts";
 import { type Gate, gateUnlessRetry, type NoulJudge, readabilityGate } from "./src/readability.ts";
 import { renderAskResult } from "./src/render.ts";
-import { type AskDetails, answeredResult, automaticError, automaticResult, labelMap, rejectedResult } from "./src/result.ts";
+import { type AskDetails, answeredResult, automaticError, automaticResult, labelMap, rejectedResult, rpcResult } from "./src/result.ts";
+import { askViaRpc } from "./src/rpc-ask.ts";
 import { type AskParamsWire, type AskQuestion, parametersSchema, parseParams } from "./src/schema.ts";
-import { readReadabilityJudge } from "./src/settings.ts";
+import { readReadabilityJudge, readTimeoutSettings } from "./src/settings.ts";
 import { withSkillAskRule } from "./src/skill-prompt.ts";
 import { ensureTernPlugin, ternNotice } from "./src/tern-setup.ts";
+import { policyProblemText, timeoutPolicy } from "./src/timeout.ts";
 
 export interface AskBackends extends Discussion {
 	judge(ctx: ExtensionContext): NoulJudge | undefined;
@@ -204,6 +208,61 @@ async function routeAsk(
 	}
 }
 
+async function askRpc(
+	ctx: ExtensionContext,
+	questions: readonly AskQuestion[],
+	postponed: readonly AskQuestion[],
+	signal: AbortSignal | undefined,
+): Promise<AgentToolResult<AskDetails>> {
+	const warn = (message: string) => ctx.ui.notify?.(`ask-ng: ${message}`, "warning");
+	try {
+		const { policy, problems } = timeoutPolicy(await readTimeoutSettings(ctx));
+		for (const problem of problems) warn(policyProblemText(problem));
+		const evidence = await Promise.all(questions.map((question) => resolveEvidence(question.brief.evidence, ctx.cwd)));
+		const outcome = await askViaRpc({
+			questions,
+			evidence,
+			policy,
+			select: ctx.ui.select.bind(ctx.ui),
+			signal,
+			notify: (due) => {
+				if (policy.kind !== "notify") return;
+				const first = questions[0];
+				const title =
+					questions.length === 1 && first !== undefined
+						? (first.header ?? first.id)
+						: tr(`${questions.length} decisions`, `${questions.length} 项决定`);
+				try {
+					sendNotice(policy.channels, { title, questions: questions.length, cwd: ctx.cwd, due }, warn);
+				} catch (error) {
+					warn(errorText(error));
+				}
+			},
+		});
+		switch (outcome.kind) {
+			case "answered":
+			case "timeout": {
+				const human = rpcResult(questions, outcome.answers, outcome.kind);
+				if (postponed.length === 0) return human;
+				return { ...human, content: [...human.content, { type: "text", text: deferredText(postponed) }] };
+			}
+			case "cancelled": {
+				const result = rpcResult(questions, [], "cancelled");
+				ctx.abort();
+				return result;
+			}
+			case "invalid":
+				return rejectedResult([outcome.problem]);
+			case "error":
+				throw outcome.error;
+		}
+	} catch (error) {
+		const detail = errorText(error);
+		warn(`${tr("the RPC select failed", "RPC select 失败")}: ${detail}`);
+		return rejectedResult([`ask could not present its RPC select: ${detail}`]);
+	}
+}
+
 async function humanAsk(
 	backends: AskBackends,
 	afk: AfkGoal,
@@ -213,8 +272,9 @@ async function humanAsk(
 	signal: AbortSignal | undefined,
 	onUpdate: AgentToolUpdateCallback<AskDetails> | undefined,
 ): Promise<AgentToolResult<AskDetails>> {
+	const rpc = ctx.hasUI && ctx.mode === "rpc" && process.env.OMPT3_RPC_PRESENTATION === "ask-v1";
 	const invoke = ctx.invokeTool;
-	if (invoke === undefined) return rejectedResult(["ask needs an interactive session, and this session cannot prompt the user"]);
+	if (!rpc && invoke === undefined) return rejectedResult(["ask needs an interactive session, and this session cannot prompt the user"]);
 
 	const gate = await screen(backends, ctx, questions, signal);
 	switch (gate.kind) {
@@ -261,6 +321,9 @@ async function humanAsk(
 				break;
 		}
 	}
+
+	if (rpc) return askRpc(ctx, humanQuestions, postponed, signal);
+	if (invoke === undefined) return rejectedResult(["ask needs an interactive session, and this session cannot prompt the user"]);
 
 	const bundle = await loadAskBundle(humanQuestions, ctx.cwd);
 	const html = compileForm(humanQuestions, bundle.evidence, bundle.demos);

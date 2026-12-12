@@ -72,6 +72,7 @@ const optionParamSchema = z
 		tradeoff: z.string().min(1).describe("one non-empty line: what the option buys and what it costs"),
 		holds_when: z.string().min(1).describe("text naming the condition under which this option is right").optional(),
 		cost: z.string().min(1).describe("text naming what changes: files, migrations, time").optional(),
+		preview: z.string().min(1).describe("Markdown preview of the option").optional(),
 		demo_frames: z
 			.array(demoFrameParamSchema)
 			.min(1)
